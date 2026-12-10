@@ -1,0 +1,778 @@
+<!DOCTYPE html>
+<!--
+  ============================================================================
+  MACRO DASHBOARD  -  learning edition
+  ============================================================================
+  One HTML file containing three languages:
+    1. HTML  (the structure: headings, buttons, empty boxes the charts go into)
+    2. CSS   (the look: colours, fonts, spacing, light/dark theme)  -> inside <style>
+    3. JavaScript (the behaviour: load data, draw charts, react to clicks) -> inside <script>
+
+  How the page works, start to finish:
+    a) The browser reads the HTML and shows the empty layout.
+    b) The script runs load(): it asks the World Bank API for data.
+       If that fails (offline, blocked), it reads the local file data.json instead.
+    c) init() builds the controls and the chart boxes.
+    d) render() draws everything for the current selection.
+       Any click (add/remove country, change years) changes the "state"
+       variables and calls render() again. That's the whole loop.
+
+  To run it in VS Code: install the "Live Server" extension, right-click
+  index.html -> "Open with Live Server". (Opening the file by double-click also
+  works when you're online, because the live API is tried first.)
+  ============================================================================
+-->
+<html lang="en">
+<head>
+<!-- <head> holds information ABOUT the page; nothing here is shown directly. -->
+<meta charset="utf-8">
+<!-- Makes the page scale properly on phones instead of showing a tiny desktop view. -->
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Macro dashboard</title>
+
+<!-- Load the "Archivo" font from Google Fonts. "wdth" lets us make it wider for headings. -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,400..800&display=swap" rel="stylesheet">
+
+<style>
+/* ============================================================================
+   CSS
+   A CSS rule is:  selector { property: value; }
+   - "body"     targets the <body> tag
+   - ".card"    targets every element with class="card"
+   - "#cards"   targets the one element with id="cards"
+   ============================================================================ */
+
+/* ---------- Theme tokens ----------
+   "Custom properties" (variables) start with --. We define colours once here
+   and use them everywhere with var(--name). Change one line, the whole page follows.
+   light-dark(A, B) picks A in light mode and B in dark mode automatically,
+   based on the visitor's operating-system setting. */
+:root {
+  color-scheme: light dark;
+  --bg:   light-dark(#ffffff, #121212);   /* page background */
+  --ink:  light-dark(#111, #efefef);      /* main text */
+  --mute: light-dark(#666, #9c9c9c);      /* secondary text, axis labels */
+  --rule: light-dark(#e3e3e3, #2c2c2c);   /* thin lines and borders */
+  --soft: light-dark(#f4f4f4, #1c1c1c);   /* input backgrounds, hover */
+  --accent: #e4002b;                      /* keyboard focus outline */
+
+  /* Eight series colours, one per country. The order was chosen so that
+     neighbouring colours stay distinguishable for colour-blind readers too.
+     Dark mode uses slightly different shades of the same hues. */
+  --s1: light-dark(#257de0, #338ced);  /* blue */
+  --s2: light-dark(#f47230, #e76624);  /* orange */
+  --s3: light-dark(#00b894, #00a888);  /* aqua */
+  --s4: light-dark(#f2a600, #d28e05);  /* yellow */
+  --s5: light-dark(#ee7fac, #e24d8b);  /* pink */
+  --s6: light-dark(#008a17, #0aac23);  /* green */
+  --s7: light-dark(#6a4ce2, #9887ef);  /* violet */
+  --s8: light-dark(#ec4647, #eb6263);  /* red */
+}
+/* Some hosts set data-theme="light" or "dark" on <html>; respect that over the OS setting. */
+:root[data-theme=light] { color-scheme: light; }
+:root[data-theme=dark]  { color-scheme: dark; }
+
+/* box-sizing: border-box means width includes padding and border (much easier to reason about). */
+* { box-sizing: border-box; min-width: 0; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font: 16px/1.55 Archivo, system-ui, sans-serif;   /* size/line-height family */
+  overflow-x: clip;                                  /* never scroll sideways on phones */
+}
+
+/* .band = a horizontal section with consistent padding and a max width of 1240px.
+   clamp(min, preferred, max) lets spacing grow with the screen but stay in bounds. */
+.band { padding: clamp(20px, 3vw, 40px) max(5vw, 16px); max-width: 1240px; margin: 0 auto; }
+header.band { border-top: 8px solid var(--ink); }     /* the thick rule at the very top */
+
+h1 { font-size: clamp(30px, 4.6vw, 48px); line-height: 1.05; font-weight: 800; font-stretch: 112%; margin: 0 0 8px; text-wrap: balance; }
+h2 { font-size: 20px; font-weight: 700; font-stretch: 112%; margin: 0; }
+.sub { color: var(--mute); margin: 0; max-width: 70ch; }   /* 70ch = about 70 characters wide, easy to read */
+
+/* The little "Live / Snapshot" status line with a coloured dot. */
+.status { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; color: var(--mute); margin-top: 10px; }
+.status i { width: 8px; height: 8px; border-radius: 50%; background: var(--mute); }
+.status.live i { background: #0aac23; }                     /* green dot when data is live */
+
+/* ---------- Controls (country chips, search box, year range) ----------
+   display:flex lays children out in a row; flex-wrap lets them wrap onto new lines. */
+.controls { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: end; padding-top: 0; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; flex: 1 1 420px; }
+.chip { display: inline-flex; align-items: center; gap: 8px; height: 40px; padding: 0 6px 0 12px; border: 1px solid var(--rule); border-radius: 20px; font-size: 15px; background: var(--bg); }
+.chip .dot { width: 10px; height: 10px; border-radius: 50%; }
+.chip button { width: 28px; height: 28px; border: 0; border-radius: 50%; background: transparent; color: var(--mute); font-size: 18px; cursor: pointer; }
+.chip button:hover { background: var(--soft); color: var(--ink); }
+
+/* The search box and its dropdown list. position:relative on the parent lets the
+   list (position:absolute) sit right under the input. */
+.picker { position: relative; width: 220px; }
+.picker input, select { width: 100%; height: 40px; font: inherit; font-size: 16px; color: var(--ink); background: var(--soft); border: 1px solid var(--rule); border-radius: 8px; padding: 0 12px; }
+.picker ul { position: absolute; z-index: 5; top: 44px; left: 0; right: 0; max-height: 280px; overflow: auto; margin: 0; padding: 4px; list-style: none; background: var(--bg); border: 1px solid var(--rule); border-radius: 8px; box-shadow: 0 8px 24px #0003; }
+.picker li { padding: 8px 10px; border-radius: 6px; cursor: pointer; display: flex; justify-content: space-between; gap: 8px; }
+.picker li small { color: var(--mute); }
+.picker li[aria-selected=true] { background: var(--soft); }   /* highlighted option (keyboard) */
+
+.range { display: flex; gap: 8px; align-items: end; flex-wrap: wrap; }
+.range label { font-size: 13px; color: var(--mute); display: grid; gap: 2px; }
+.range select { width: 96px; }
+.presets { display: flex; gap: 4px; }
+.presets button { height: 40px; padding: 0 12px; font: inherit; font-size: 14px; border: 1px solid var(--rule); background: var(--bg); color: var(--ink); border-radius: 8px; cursor: pointer; }
+.presets button[aria-pressed=true] { background: var(--ink); color: var(--bg); border-color: var(--ink); }  /* the active preset */
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }   /* visible outline for keyboard users */
+
+/* ---------- Figure cards (latest value per country) ----------
+   CSS grid with auto-fill: as many 250px+ columns as fit; on a phone that's one column. */
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr)); gap: 0; padding-block: 0; }
+.card { padding: 16px 18px; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); margin-bottom: -1px; }
+.card h3 { margin: 0 0 10px; font-size: 15px; font-weight: 600; display: flex; gap: 8px; align-items: center; }
+.card h3 .dot { width: 10px; height: 10px; border-radius: 50%; }
+.kpis { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }   /* two numbers side by side */
+.kpi b { display: block; font-size: clamp(24px, 3vw, 32px); font-weight: 700; font-stretch: 112%; line-height: 1.1; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.kpi span { font-size: 13px; color: var(--mute); display: block; }
+
+/* ---------- Charts ---------- */
+.charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr)); gap: 32px; }
+.chart header { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 6px; }
+.chart header small { color: var(--mute); font-size: 13px; }
+/* .fig is the box the SVG chart fills. The SVG is stretched to the box; JavaScript
+   reads the box size and draws at that exact pixel size, so it's always sharp. */
+.fig { position: relative; min-height: 340px; touch-action: pan-y; }
+.fig > svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.fig text { font: 12px Archivo, sans-serif; fill: var(--mute); }      /* axis labels (SVG uses fill, not color) */
+/* Tooltip shown on hover. pointer-events:none so it never blocks the mouse. */
+.tip { position: absolute; pointer-events: none; background: var(--bg); border: 1px solid var(--rule); border-radius: 8px; padding: 8px 10px; font-size: 13px; box-shadow: 0 6px 18px #0002; min-width: 170px; z-index: 3; }
+.tip b { display: block; margin-bottom: 4px; }
+.tip div { display: flex; justify-content: space-between; gap: 12px; align-items: center; }
+.tip div span { display: flex; gap: 6px; align-items: center; }
+.tip i { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+.empty, .err { padding: 40px 0; color: var(--mute); text-align: center; }
+
+/* ---------- Data table + footer ---------- */
+details summary { cursor: pointer; font-weight: 600; min-height: 44px; display: flex; align-items: center; }
+.scroll { overflow-x: auto; }                       /* wide tables scroll inside their box */
+table { border-collapse: collapse; width: 100%; font-size: 14px; font-variant-numeric: tabular-nums; }
+th, td { padding: 6px 10px; border-bottom: 1px solid var(--rule); text-align: right; white-space: nowrap; }
+th:first-child, td:first-child { text-align: left; position: sticky; left: 0; background: var(--bg); }  /* year column stays visible */
+footer { color: var(--mute); font-size: 13px; }
+footer a { color: inherit; }
+
+/* @media = rules that only apply under a condition. Here: screens 600px wide or less. */
+@media (max-width: 600px) {
+  .picker { width: 100%; }
+  .range { width: 100%; }
+  .kpi b { font-size: 24px; }
+}
+</style>
+</head>
+
+<body>
+<!-- ============================================================================
+     HTML STRUCTURE
+     Most boxes start EMPTY (e.g. id="cards", id="charts"). JavaScript fills them.
+     The id="..." attributes are how the script finds each box.
+     ============================================================================ -->
+
+<header class="band">
+  <h1 id="headline">Inflation and growth across major economies</h1>
+  <p class="sub">Annual consumer price inflation and real GDP growth, from the World Bank's World Development Indicators. Add any country, pick a period, and hover a chart to compare years.</p>
+  <!-- Filled by setStatus(): says whether data is live or from the snapshot. -->
+  <div class="status" id="status"><i></i><span>Loading data…</span></div>
+</header>
+
+<section class="band controls" aria-label="Filters">
+  <!-- One "chip" per selected country is inserted here. -->
+  <div class="chips" id="chips"></div>
+
+  <!-- Search box + dropdown list. role/aria attributes tell screen readers it's a combobox. -->
+  <div class="picker">
+    <input id="search" type="text" placeholder="Add a country…" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="options" aria-label="Search countries">
+    <ul id="options" role="listbox" hidden></ul>
+  </div>
+
+  <!-- Year range. The <option>s are added by script once we know which years exist. -->
+  <div class="range">
+    <label>From<select id="from"></select></label>
+    <label>To<select id="to"></select></label>
+    <!-- data-y is a custom attribute the script reads to know how many years each button means. -->
+    <div class="presets" id="presets">
+      <button data-y="10">10y</button><button data-y="25">25y</button><button data-y="all">All</button>
+    </div>
+  </div>
+</section>
+
+<!-- Latest-value cards (filled by renderCards). -->
+<section class="band cards" id="cards" aria-label="Latest values"></section>
+
+<!-- One chart per indicator (created in init, drawn by drawChart). -->
+<section class="band charts" id="charts"></section>
+
+<!-- <details> is a built-in collapsible box: click the summary to open it. -->
+<section class="band">
+  <details>
+    <summary>Data table</summary>
+    <div class="scroll" id="table"></div>
+  </details>
+</section>
+
+<footer class="band" id="foot">
+  Source: <a href="https://data.worldbank.org/indicator/FP.CPI.TOTL.ZG">World Bank, Inflation, consumer prices (annual %)</a> and
+  <a href="https://data.worldbank.org/indicator/NY.GDP.MKTP.KD.ZG">GDP growth (annual %)</a>. Gaps mean the World Bank has no value for that year.
+</footer>
+
+<script>
+/* The whole script sits inside { ... } so its variables don't leak into the
+   global scope (and can't clash with anything else on the page). */
+{
+
+/* ============================================================================
+   1. CONFIG  -  the things you are most likely to change
+   ============================================================================ */
+
+/* Each indicator is one chart and one number on every card.
+   code  = the World Bank indicator code (find more at data.worldbank.org/indicator)
+   short = label on the cards and tooltip, title = chart heading, unit = small text by the title.
+
+   TO ADD AN INDICATOR (e.g. unemployment):
+     1. Uncomment the third line below.
+     2. If you use the offline snapshot, rebuild data.json including the new code
+        (see README.md). The live API needs nothing else.
+   That's it: a new chart, card numbers and table appear automatically. */
+const INDICATORS = [
+  { code: 'FP.CPI.TOTL.ZG',    short: 'Inflation',  title: 'Consumer price inflation', unit: '% a year' },
+  { code: 'NY.GDP.MKTP.KD.ZG', short: 'GDP growth', title: 'Real GDP growth',          unit: '% a year' },
+  // { code: 'SL.UEM.TOTL.ZS', short: 'Unemployment', title: 'Unemployment rate', unit: '% of labour force' },
+];
+
+/* Countries shown on first visit, as ISO 3-letter codes (USA, GBR, IND, BRA ...).
+   Visitors can add any other country with the search box. */
+const DEFAULT_COUNTRIES = ['USA', 'RUS', 'CHN', 'DEU', 'FRA', 'JPN'];
+
+/* The World Bank uses formal names ("Russian Federation", "Korea, Rep.").
+   Anything listed here is shown with a friendlier name instead. */
+const SHORT_NAMES = { RUS: 'Russia', KOR: 'South Korea', IRN: 'Iran', EGY: 'Egypt', TUR: 'Türkiye', VEN: 'Venezuela', HKG: 'Hong Kong' };
+
+const DEFAULT_SPAN = 25;     // how many years are shown on first load
+const MAX_SERIES = 8;        // max countries at once (we have 8 colours)
+const FIRST_YEAR = 1980;     // earliest year we ask the API for
+const LIVE_API = 'https://api.worldbank.org/v2';
+const STORE_KEY = 'macro-dash-v1';   // name used to remember the visitor's choices in their browser
+
+
+/* ============================================================================
+   2. SMALL HELPERS
+   "const name = (x) => ..." is an arrow function: a short way to write a function.
+   ============================================================================ */
+
+// $('#cards') finds the element with id="cards". Just a shorter document.querySelector.
+const $ = selector => document.querySelector(selector);
+
+// esc() makes text safe to put inside HTML. Without it, a name containing "<"
+// could break the page (or, with untrusted data, run code). Always escape data.
+const esc = s => String(s).replace(/[&<>"']/g, c =>
+  ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+// fmt(2.345) -> "+2.3%", fmt(-1) -> "−1.0%", fmt(null) -> "–" (no data).
+const fmt = v => {
+  if (v == null) return '–';                    // "== null" catches both null and undefined
+  const sign = v > 0 ? '+' : v < 0 ? '−' : '';  // a real minus sign looks better than a hyphen
+  return sign + Math.abs(v).toFixed(1) + '%';
+};
+
+// localStorage keeps small bits of data in the visitor's browser between visits.
+// It can be unavailable (private mode), so every access is wrapped in try/catch.
+const store = {
+  get() { try { return JSON.parse(localStorage.getItem(STORE_KEY)) || {}; } catch { return {}; } },
+  set(v) { try { localStorage.setItem(STORE_KEY, JSON.stringify(v)); } catch {} },
+};
+
+
+/* ============================================================================
+   3. STATE  -  the variables that describe "what the page shows right now".
+   Every user action changes these and then calls render().
+   ============================================================================ */
+
+/* DATA has this shape (same whether it came live or from data.json):
+   {
+     start: 1980, end: 2025,
+     countries: [ ['USA', 'United States', 'North America'], ... ],
+     series: {
+       'FP.CPI.TOTL.ZG': { USA: [13.5, 10.3, ...one value per year, null if missing], ... },
+       ...
+     }
+   }
+   Values are stored as arrays indexed by (year - start). So USA's 1981 value
+   is series[code].USA[1981 - 1980] = series[code].USA[1]. Compact and fast. */
+let DATA = null;
+let names = {};          // quick lookup: 'USA' -> 'United States'
+const slots = {};        // which colour (1..8) each selected country uses, e.g. { USA: 1, RUS: 2 }
+let selected = [];       // selected country codes, in the order they were added
+let from = 0, to = 0;    // the year range shown
+let hoverYear = null;    // the year under the mouse, or null when not hovering
+
+
+/* ============================================================================
+   4. LOADING DATA  -  live API first, local snapshot as a fallback
+   ============================================================================ */
+
+/* Fetch a URL and parse it as JSON, giving up after `ms` milliseconds.
+   "async" functions can use "await", which pauses until a slow operation
+   (like a network request) finishes, without freezing the page. */
+async function getJSON(url, ms) {
+  const controller = new AbortController();               // lets us cancel the request
+  const timer = setTimeout(() => controller.abort(), ms);  // ...which we do after ms
+  try {
+    const response = await fetch(url, { signal: controller.signal });
+    if (!response.ok) throw new Error('HTTP ' + response.status);  // 404, 500 ...
+    return await response.json();
+  } finally {
+    clearTimeout(timer);   // "finally" always runs: success or error
+  }
+}
+
+/* Download everything we need from the World Bank API and reshape it into DATA's format.
+   The API returns JSON shaped like [ {page info}, [ {record}, {record}, ... ] ],
+   where each record looks like:
+     { countryiso3code: 'USA', date: '2024', value: 2.95, ... } */
+async function loadLive() {
+  const thisYear = new Date().getFullYear();
+
+  // 1) The list of all countries and regions. "const [a, b] = array" takes the two parts.
+  const [, countryRows] = await getJSON(`${LIVE_API}/country?format=json&per_page=400`, 8000);
+
+  const out = { start: FIRST_YEAR, end: FIRST_YEAR, series: {}, fetched: new Date().toISOString().slice(0, 10) };
+
+  // 2) One request per indicator, for ALL countries at once ("country/all").
+  for (const ind of INDICATORS) {
+    const url = `${LIVE_API}/country/all/indicator/${ind.code}?format=json&date=${FIRST_YEAR}:${thisYear}&per_page=20000`;
+    const [, rows] = await getJSON(url, 30000);
+
+    // Group the records by country: { USA: { 2023: 4.1, 2024: 2.9 }, ... }
+    const byCountry = {};
+    for (const r of rows || []) {
+      if (r.value == null || !r.countryiso3code) continue;   // skip empty values
+      byCountry[r.countryiso3code] ??= {};                    // create the object the first time
+      byCountry[r.countryiso3code][+r.date] = +r.value;       // "+" turns the text "2024" into the number 2024
+      out.end = Math.max(out.end, +r.date);                   // remember the latest year seen
+    }
+    out.series[ind.code] = byCountry;
+  }
+
+  // 3) Turn each { year: value } object into a full array with null for missing years.
+  const years = out.end - out.start + 1;
+  for (const code in out.series) {
+    for (const iso in out.series[code]) {
+      const byYear = out.series[code][iso];
+      out.series[code][iso] = Array.from({ length: years }, (_, i) => byYear[out.start + i] ?? null);
+    }
+  }
+
+  // 4) Keep [code, name, region] for each country. Regions like "World" or
+  //    "Euro area" are tagged "Aggregate" so the picker can list them last.
+  out.countries = countryRows.map(c => {
+    const region = c.region.value.trim();
+    return [c.id, c.name.trim(), region === 'Aggregates' ? 'Aggregate' : region];
+  });
+  return out;
+}
+
+/* Entry point. Try live; if anything fails, fall back to data.json; if THAT fails,
+   show an error message instead of a blank page. */
+async function load() {
+  try {
+    DATA = await loadLive();
+    setStatus(true, 'Live from the World Bank API');
+  } catch {
+    try {
+      DATA = await getJSON('data.json', 20000);
+      setStatus(false, `World Bank snapshot, fetched ${DATA.fetched}`);
+    } catch {
+      $('#charts').innerHTML = '<p class="err">Could not load data from the World Bank. Check your connection and reload.</p>';
+      setStatus(false, 'No data');
+      return;
+    }
+  }
+
+  // Drop countries that have no data at all for our indicators.
+  DATA.countries = DATA.countries.filter(c => INDICATORS.some(ind => DATA.series[ind.code]?.[c[0]]));
+  // Apply the friendlier names, then build the code -> name lookup.
+  DATA.countries.forEach(c => { if (SHORT_NAMES[c[0]]) c[1] = SHORT_NAMES[c[0]]; });
+  names = Object.fromEntries(DATA.countries.map(c => [c[0], c[1]]));
+
+  init();
+}
+
+function setStatus(isLive, text) {
+  const el = $('#status');
+  el.classList.toggle('live', isLive);          // adds/removes the "live" class (green dot)
+  el.querySelector('span').textContent = text;  // textContent = plain text, safe by default
+}
+
+
+/* ============================================================================
+   5. READING VALUES
+   ============================================================================ */
+
+// One value: val('FP.CPI.TOTL.ZG', 'USA', 2024) -> 2.95, or null if missing.
+// "?." stops safely if something along the way doesn't exist; "??" gives a fallback.
+const val = (code, iso, year) => DATA.series[code]?.[iso]?.[year - DATA.start] ?? null;
+
+// The most recent year that HAS a value (some countries publish later than others),
+// plus the year before it, so the card can show the change.
+function latest(code, iso) {
+  for (let y = DATA.end; y >= DATA.start; y--) {
+    const v = val(code, iso, y);
+    if (v != null) return { y, v, prev: val(code, iso, y - 1) };
+  }
+  return null;
+}
+
+
+/* ============================================================================
+   6. SELECTING COUNTRIES
+   Colours stick to the country: removing China doesn't repaint Germany.
+   That way a reader never has to re-learn which line is which.
+   ============================================================================ */
+function add(iso) {
+  if (selected.includes(iso) || selected.length >= MAX_SERIES || !names[iso]) return;
+  const used = new Set(Object.values(slots));
+  slots[iso] = [1, 2, 3, 4, 5, 6, 7, 8].find(n => !used.has(n));   // first free colour
+  selected.push(iso);
+  render();
+}
+
+function remove(iso) {
+  selected = selected.filter(c => c !== iso);
+  delete slots[iso];        // frees the colour for the next country added
+  render();
+}
+
+// The CSS colour for a country, e.g. 'var(--s2)'.
+const color = iso => `var(--s${slots[iso]})`;
+
+
+/* ============================================================================
+   7. INIT  -  runs once, after data has loaded
+   ============================================================================ */
+function init() {
+  // Restore the visitor's last selection if there is one, otherwise use defaults.
+  const saved = store.get();
+  const startCountries = saved.countries?.length ? saved.countries : DEFAULT_COUNTRIES;
+  startCountries.forEach(add);
+
+  // Fill both year dropdowns with every available year.
+  let options = '';
+  for (let y = DATA.start; y <= DATA.end; y++) options += `<option>${y}</option>`;
+  $('#from').innerHTML = options;
+  $('#to').innerHTML = options;
+  setRange(saved.from ?? DATA.end - DEFAULT_SPAN, saved.to ?? DATA.end);
+
+  // React to changes. The "from" year must stay below the "to" year and vice versa.
+  $('#from').onchange = e => setRange(+e.target.value, Math.max(to, +e.target.value + 1));
+  $('#to').onchange   = e => setRange(Math.min(from, +e.target.value - 1), +e.target.value);
+
+  // One click listener on the presets box handles all three buttons ("event delegation").
+  $('#presets').onclick = e => {
+    const y = e.target.dataset.y;    // reads data-y="10" from the clicked button
+    if (!y) return;
+    setRange(y === 'all' ? DATA.start : DATA.end - y, DATA.end);
+  };
+
+  // Create one chart box per indicator. .map() turns each indicator into an HTML
+  // string, .join('') glues them together.
+  $('#charts').innerHTML = INDICATORS.map((ind, i) => `
+    <article class="chart" id="chart-${i}">
+      <header><h2>${esc(ind.title)}</h2><small>${esc(ind.unit)}</small></header>
+      <div class="fig" data-i="${i}"><svg role="img" aria-label="${esc(ind.title)} by country"></svg></div>
+    </article>`).join('');
+
+  // Redraw a chart whenever its box changes size (window resize, phone rotation),
+  // and listen for the mouse on it.
+  document.querySelectorAll('.fig').forEach(fig => { chartObserver.observe(fig); bindHover(fig); });
+
+  setupPicker();
+  render();
+}
+
+// Change the visible years, keep them inside the data's limits, and highlight
+// the matching preset button (if any).
+function setRange(a, b) {
+  from = Math.max(DATA.start, Math.min(a, DATA.end - 1));
+  to = Math.min(DATA.end, Math.max(b, from + 1));
+  $('#from').value = from;
+  $('#to').value = to;
+  document.querySelectorAll('#presets button').forEach(btn => {
+    const y = btn.dataset.y;
+    const isActive = to === DATA.end && (y === 'all' ? from === DATA.start : from === DATA.end - y);
+    btn.setAttribute('aria-pressed', isActive);
+  });
+  render();
+}
+
+
+/* ============================================================================
+   8. RENDER  -  redraw everything from the current state
+   Simple rule: never patch the page by hand; change state, then call render().
+   ============================================================================ */
+function render() {
+  if (!DATA) return;
+  store.set({ countries: selected, from, to });   // remember for next visit
+
+  // Chips: one per selected country, with a × button. data-rm tells us which to remove.
+  $('#chips').innerHTML = selected.map(iso => `
+    <span class="chip">
+      <i class="dot" style="background:${color(iso)}"></i>${esc(names[iso])}
+      <button aria-label="Remove ${esc(names[iso])}" data-rm="${esc(iso)}">×</button>
+    </span>`).join('');
+
+  // Disable the search box when all 8 colours are used.
+  const full = selected.length >= MAX_SERIES;
+  $('#search').disabled = full;
+  $('#search').placeholder = full ? `Up to ${MAX_SERIES} countries` : 'Add a country…';
+
+  renderCards();
+  renderTable();
+  document.querySelectorAll('.fig').forEach(drawChart);
+}
+
+// One listener for all × buttons (they are re-created on every render).
+$('#chips').onclick = e => {
+  const iso = e.target.dataset.rm;
+  if (iso) remove(iso);
+};
+
+// Cards: for each country, the latest value of each indicator and the change vs the year before.
+function renderCards() {
+  if (!selected.length) {
+    $('#cards').innerHTML = '<p class="empty card">Add a country to start comparing.</p>';
+    return;
+  }
+  $('#cards').innerHTML = selected.map(iso => {
+    const numbers = INDICATORS.map(ind => {
+      const l = latest(ind.code, iso);
+      if (!l) return `<div class="kpi"><b>–</b><span>${esc(ind.short)}</span><span>no data</span></div>`;
+      const change = l.prev == null ? null : l.v - l.prev;   // in percentage points
+      const changeText = change == null ? ''
+        : `<span>${change >= 0 ? '▲' : '▼'} ${Math.abs(change).toFixed(1)} pts vs ${l.y - 1}</span>`;
+      return `<div class="kpi"><span>${esc(ind.short)}, ${l.y}</span><b>${fmt(l.v)}</b>${changeText}</div>`;
+    }).join('');
+    return `
+      <article class="card">
+        <h3><i class="dot" style="background:${color(iso)}"></i>${esc(names[iso])}</h3>
+        <div class="kpis">${numbers}</div>
+      </article>`;
+  }).join('');
+}
+
+// Table: one per indicator, newest year first, a column per country.
+function renderTable() {
+  const years = [];
+  for (let y = to; y >= from; y--) years.push(y);
+  $('#table').innerHTML = INDICATORS.map(ind => `
+    <h2 style="margin:16px 0 6px">${esc(ind.title)}</h2>
+    <table>
+      <thead><tr><th>Year</th>${selected.map(iso => `<th>${esc(names[iso])}</th>`).join('')}</tr></thead>
+      <tbody>${years.map(y => `<tr><td>${y}</td>${selected.map(iso => `<td>${fmt(val(ind.code, iso, y))}</td>`).join('')}</tr>`).join('')}</tbody>
+    </table>`).join('');
+}
+
+
+/* ============================================================================
+   9. THE LINE CHART  -  plain SVG, no library
+   SVG coordinates start at the TOP-left corner, and y grows DOWNWARDS.
+   A "scale" is a function that turns a data value into a pixel position.
+   ============================================================================ */
+
+// Space around the plot for axis labels: top, right, bottom, left (pixels).
+const PAD = { t: 12, r: 16, b: 28, l: 44 };
+
+// Work out the scales for one chart box.
+function scales(fig) {
+  const ind = INDICATORS[fig.dataset.i];
+  const W = fig.clientWidth, H = fig.clientHeight;     // the box's real size in pixels
+
+  // Find the lowest and highest value on screen. Starting both at 0 keeps
+  // the zero line always visible, which matters for growth (negative = recession).
+  let lo = 0, hi = 0;
+  for (const iso of selected) {
+    for (let y = from; y <= to; y++) {
+      const v = val(ind.code, iso, y);
+      if (v != null) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+    }
+  }
+  const span = (hi - lo) || 1;
+  lo -= span * 0.05; hi += span * 0.05;   // 5% breathing room above and below
+
+  // x: year -> pixel (left to right).   yS: value -> pixel (high values near the top).
+  const x  = year  => PAD.l + (year - from) / (to - from) * (W - PAD.l - PAD.r);
+  const yS = value => PAD.t + (hi - value) / (hi - lo) * (H - PAD.t - PAD.b);
+  return { ind, W, H, lo, hi, x, yS };
+}
+
+// Pick round numbers for the y-axis (e.g. 0, 5, 10, 15) instead of 3.27, 6.54 ...
+function niceTicks(lo, hi, count) {
+  const rough = (hi - lo) / count;
+  const magnitude = 10 ** Math.floor(Math.log10(rough));                       // 0.1, 1, 10 ...
+  const step = [1, 2, 2.5, 5, 10].map(m => m * magnitude).find(s => s >= rough);
+  const ticks = [];
+  for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) ticks.push(+v.toFixed(6));
+  return ticks;
+}
+
+function drawChart(fig) {
+  const svg = fig.querySelector('svg');
+  const { ind, W, H, lo, hi, x, yS } = scales(fig);
+  if (!selected.length || W < 50) { svg.innerHTML = ''; return; }
+
+  const narrow = W < 520;                                  // fewer labels on phones
+  const yTicks = niceTicks(lo, hi, narrow ? 4 : 6);
+  const xStep = Math.max(1, Math.ceil((to - from) / (narrow ? 4 : 8)));
+  const xTicks = [];
+  for (let y = to; y >= from; y -= xStep) xTicks.unshift(y);   // count back from the last year so it's always labelled
+
+  // We build the whole SVG as one string `g`, then insert it once (fast).
+  // Horizontal grid lines with their % labels:
+  let g = yTicks.map(v => `
+    <line x1="${PAD.l}" x2="${W - PAD.r}" y1="${yS(v)}" y2="${yS(v)}" stroke="var(--rule)"/>
+    <text x="${PAD.l - 8}" y="${yS(v) + 4}" text-anchor="end">${v}%</text>`).join('');
+  // A darker zero line:
+  g += `<line x1="${PAD.l}" x2="${W - PAD.r}" y1="${yS(0)}" y2="${yS(0)}" stroke="var(--mute)"/>`;
+  // Year labels along the bottom:
+  g += xTicks.map(y => `<text x="${x(y)}" y="${H - 8}" text-anchor="middle">${y}</text>`).join('');
+
+  // One <path> per country. Path syntax: "M x,y" = move the pen there, "L x,y" = draw a line to there.
+  // When a year is missing we lift the pen, so gaps show as gaps instead of fake lines to zero.
+  for (const iso of selected) {
+    let d = '', penDown = false;
+    for (let y = from; y <= to; y++) {
+      const v = val(ind.code, iso, y);
+      if (v == null) { penDown = false; continue; }
+      d += `${penDown ? 'L' : 'M'}${x(y).toFixed(1)},${yS(v).toFixed(1)}`;
+      penDown = true;
+    }
+    g += `<path class="line" d="${d}" fill="none" stroke="${color(iso)}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
+  }
+
+  // Hover: a dashed vertical line at the hovered year and a dot on each country's line.
+  if (hoverYear != null) {
+    g += `<line x1="${x(hoverYear)}" x2="${x(hoverYear)}" y1="${PAD.t}" y2="${H - PAD.b}" stroke="var(--mute)" stroke-dasharray="3 3"/>`;
+    for (const iso of selected) {
+      const v = val(ind.code, iso, hoverYear);
+      if (v != null) g += `<circle cx="${x(hoverYear)}" cy="${yS(v)}" r="4.5" fill="${color(iso)}" stroke="var(--bg)" stroke-width="2"/>`;
+    }
+  }
+
+  svg.innerHTML = g;
+  drawTip(fig, x);
+}
+
+// The tooltip box: every country's value for the hovered year, highest first.
+function drawTip(fig, x) {
+  let tip = fig.querySelector('.tip');
+  if (hoverYear == null || !selected.length) { tip?.remove(); return; }
+  if (!tip) { tip = document.createElement('div'); tip.className = 'tip'; fig.append(tip); }
+
+  const ind = INDICATORS[fig.dataset.i];
+  const rows = selected
+    .map(iso => ({ iso, v: val(ind.code, iso, hoverYear) }))
+    .sort((a, b) => (b.v ?? -1e9) - (a.v ?? -1e9));    // missing values go to the bottom
+
+  tip.innerHTML = `<b>${hoverYear} · ${esc(ind.short)}</b>` + rows.map(r => `
+    <div><span><i style="background:${color(r.iso)}"></i>${esc(names[r.iso])}</span><span>${fmt(r.v)}</span></div>`).join('');
+
+  // Place it right of the crosshair, or left if it would overflow the box.
+  const px = x(hoverYear), w = tip.offsetWidth;
+  tip.style.left = (px + 14 + w > fig.clientWidth ? Math.max(0, px - 14 - w) : px + 14) + 'px';
+  tip.style.top = '8px';
+}
+
+// Turn the mouse (or finger) position into the nearest year. Both charts share
+// hoverYear, so hovering one chart moves the crosshair on the other too.
+function bindHover(fig) {
+  const redrawAll = () => document.querySelectorAll('.fig').forEach(drawChart);
+  const move = e => {
+    const { W } = scales(fig);
+    const box = fig.getBoundingClientRect();
+    const t = (e.clientX - box.left - PAD.l) / (W - PAD.l - PAD.r);   // 0 = left edge, 1 = right edge
+    const year = Math.round(from + Math.max(0, Math.min(1, t)) * (to - from));
+    if (year !== hoverYear) { hoverYear = year; redrawAll(); }        // only redraw when the year changes
+  };
+  fig.addEventListener('pointermove', move);   // "pointer" events cover mouse, touch and pen
+  fig.addEventListener('pointerdown', move);
+  fig.addEventListener('pointerleave', () => { hoverYear = null; redrawAll(); });
+}
+
+// ResizeObserver calls us whenever a chart box changes size.
+const chartObserver = new ResizeObserver(entries => entries.forEach(entry => drawChart(entry.target)));
+
+
+/* ============================================================================
+   10. SEARCHABLE COUNTRY PICKER
+   Type to filter, arrow keys to move, Enter to add, Escape to close.
+   ============================================================================ */
+function setupPicker() {
+  const input = $('#search'), list = $('#options');
+  let matches = [], active = 0;   // current results and the highlighted one
+
+  // Filter countries by the typed text. Real countries first, then groups like "World".
+  const show = () => {
+    const q = input.value.trim().toLowerCase();
+    matches = DATA.countries
+      .filter(([iso, name]) => !selected.includes(iso) && (!q || name.toLowerCase().includes(q) || iso.toLowerCase() === q))
+      .sort((a, b) => (a[2] === 'Aggregate') - (b[2] === 'Aggregate') || a[1].localeCompare(b[1]))
+      .slice(0, 60);
+    active = 0;
+    paint();
+    list.hidden = false;
+    input.setAttribute('aria-expanded', 'true');
+  };
+
+  // Draw the list items.
+  const paint = () => {
+    list.innerHTML = matches.length
+      ? matches.map(([iso, name, region], i) =>
+          `<li role="option" id="opt-${i}" data-iso="${esc(iso)}" aria-selected="${i === active}">${esc(name)}<small>${esc(region === 'Aggregate' ? 'Group' : iso)}</small></li>`).join('')
+      : '<li aria-disabled="true">No match</li>';
+    list.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest' });
+  };
+
+  const hide = () => { list.hidden = true; input.setAttribute('aria-expanded', 'false'); };
+  const pick = iso => { add(iso); input.value = ''; hide(); input.focus(); };
+
+  input.addEventListener('focus', show);
+  input.addEventListener('input', show);
+  input.addEventListener('keydown', e => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();                       // stop the cursor jumping in the text box
+      if (list.hidden) show();
+      const stepBy = e.key === 'ArrowDown' ? 1 : -1;
+      active = (active + stepBy + matches.length) % Math.max(1, matches.length);   // wrap around
+      paint();
+    } else if (e.key === 'Enter' && matches[active]) {
+      e.preventDefault();
+      pick(matches[active][0]);
+    } else if (e.key === 'Escape') {
+      hide();
+    }
+  });
+  // pointerdown (not click) so it fires before the input loses focus.
+  list.addEventListener('pointerdown', e => {
+    const li = e.target.closest('li[data-iso]');
+    if (li) { e.preventDefault(); pick(li.dataset.iso); }
+  });
+  // Clicking anywhere else closes the list.
+  document.addEventListener('pointerdown', e => { if (!e.target.closest('.picker')) hide(); });
+}
+
+
+/* ============================================================================
+   Start!
+   ============================================================================ */
+load();
+}
+</script>
+</body>
+</html>

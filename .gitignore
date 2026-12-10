@@ -1,0 +1,7 @@
+# Raw API downloads used to rebuild data.json (large, regenerated on demand)
+raw/
+# Editor and OS clutter
+.vscode/
+.DS_Store
+Thumbs.db
+__pycache__/
